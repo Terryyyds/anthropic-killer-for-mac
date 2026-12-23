@@ -27,7 +27,10 @@ with tempfile.TemporaryDirectory() as tmp:
     # No live network or system launchd jobs in these tests.
     monitor=(src/'monitor').read_text().replace('/var/db/local.claude.menu',tmp).replace('/var/run/',tmp+'/')
     monitor=monitor.replace('boot=$(sysctl','''launchctl(){ echo 'state = running'; }
-pfctl(){ echo "$*" >> trace; }
+pgrep(){ cat pid 2>/dev/null || :; }
+networksetup(){ printf 'Hardware Port: Ethernet\\nDevice: en0\\nHardware Port: Wi-Fi\\nDevice: en1\\n'; }
+netstat(){ echo 'default link UCSg utun9'; echo 'default gw UGScIg en1'; echo 'default gw UGScIg en1'; echo 'default gw UGScg en0'; }
+pfctl(){ echo "$*" >> trace; if [[ -f stale && "$3" == -sr ]]; then echo block; fi; }
 boot=$(sysctl''')
     monitor=monitor.replace(' for tick in 1 2 3 4 5 6 7 8 9 10; do',' exit 0\n for tick in 1; do')
     script(d/'monitor',monitor)
@@ -50,7 +53,25 @@ esac
             assert (d/'status').read_text().startswith('防护正常')
         else: run(['./monitor','resume'])
         assert not flag.exists()
-    print('Pause, expiry, stop and resume passed')
+    (d/'pid').write_text('123')
+    run(['./monitor','watch'])
+    status=(d/'status').read_text()
+    assert status.count('Uplink:')==2 and 'Ethernet · en0 · Default' in status and 'Wi-Fi · en1 · Default' not in status,status
+    run(['./monitor','pause'])
+    (d/'stale').touch()
+    run(['./monitor','quit'],success=False)
+    (d/'stale').unlink()
+    run(['./monitor','quit'])
+    run(['./monitor','watch'])
+    assert flag.read_text().strip()=='0'
+    (d/'pid').write_text('456')
+    run(['./monitor','watch'])
+    assert not flag.exists()
+    (d/'pid').unlink()
+    run(['./monitor','watch'])
+    assert flag.read_text().strip()=='0'
+    run(['./monitor','resume'])
+    print('Pause, expiry, stop, quit, failed readback, reopen, crash and uplinks passed')
     shutil.copy(check,d)
     update=(src/'update').read_text().replace('/var/db/local.claude.menu',tmp).replace('/var/run/',tmp+'/').replace('[[ $EUID == 0 ]]',':')
     update=update.replace('if [[ "$1" == scheduled ]]', '''curl(){

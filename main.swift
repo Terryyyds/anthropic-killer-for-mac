@@ -3,13 +3,33 @@ let root="/var/db/local.claude.menu/"
 let file=root+"status"
 func readStatus()->[String]{
  let time=(try? FileManager.default.attributesOfItem(atPath:file)[.modificationDate]) as? Date
- guard let t=time, t.timeIntervalSinceNow > -35,let raw=try? String(contentsOfFile:file,encoding:.utf8) else{return ["连接中…"]}
+ guard let t=time, t.timeIntervalSinceNow > -35,let raw=try? String(contentsOfFile:file,encoding:.utf8) else{return ["Connecting…"]}
  var rows=raw.components(separatedBy:"\n").filter{!$0.isEmpty}
  for key in ["software","networks"] {
  if let line=try? String(contentsOfFile:root+key+".result",encoding:.utf8){rows.append(line.trimmingCharacters(in:.whitespacesAndNewlines))}
  }
- rows.append("更新于 "+DateFormatter.localizedString(from:t,dateStyle:.none,timeStyle:.medium))
- return rows
+ rows.append("Updated "+DateFormatter.localizedString(from:t,dateStyle:.none,timeStyle:.medium))
+ return rows.map(english)
+}
+// Older services and cached update results use the original status protocol.
+func english(_ line:String)->String {
+ var text=line
+ for (a,b) in [
+ ("防护正常","Protected"),("已停止","Stopped"),("暂停至","Paused until"),
+ ("防护恢复异常","Resume failed"),("防护异常","Protection unavailable"),
+ ("pf 状态","PF"),("自动守护","Service"),("未运行","Offline"),("运行中","Running"),
+ ("物理接口覆盖及阻断规则","Interface coverage"),("：是",": All"),("：否",": Incomplete"),
+ ("官方入站 IPv4 网段","IPv4 ranges"),("不完整（请重新运行 install）","Incomplete"),("完整","Complete"),
+ ("物理出口 Anthropic IPv6","IPv6 protection"),("已阻断（保留局域网与链路本地）","Enabled"),
+ ("未确认有效阻断","Unverified"),(" 当前路由类别"," route"),("代理隧道","Tunnel"),
+ ("物理接口","Physical"),("其他接口","Other"),("不可用","Unavailable"),("未知","Unknown"),
+ ("规则命中包数","Packets"),("：",": "),("网段 ·","IP ranges ·"),("软件 ·","App ·"),
+ ("已是最新","Up to date"),("检查失败","Check failed"),("稍后重试","Try later"),
+ ("回退失败","Rollback failed"),("恢复防护后重试","Resume first"),("应用失败","Apply failed"),
+ ("已更新并验证","Updated"),("暂无发布版本","No release"),("签名校验失败","Invalid signature"),
+ ("安装失败","Install failed"),("已安装","Installed")
+ ] where text.contains(a) {text=text.replacingOccurrences(of:a,with:b)}
+ return text
 }
 import SwiftUI
 
@@ -25,15 +45,16 @@ class Controller:NSObject,NSApplicationDelegate,ObservableObject {
  var busy:Bool {!operation.isEmpty}
  var progress:String {
     switch operation {
-    case "test":return "测试中…"
-    case "restart":return "重启中…"
-    case "manualstart","resume":return "启动中…"
-    case "autoon","autooff":return "保存中…"
-    default:return "处理中…"
+    case "quit":return "Stopping…"
+    case "test":return "Testing…"
+    case "restart":return "Restarting…"
+    case "manualstart","resume":return "Starting…"
+    case "autoon","autooff":return "Saving…"
+    default:return "Working…"
     }
  }
  @Published var login:Bool?
- @Published var systemStart="检测中"
+ @Published var systemStart="Checking"
  func ctl(_ args:String...)->String?{
  let t=Process(),out=Pipe()
  t.executableURL=URL(fileURLWithPath:"/bin/launchctl")
@@ -61,19 +82,19 @@ class Controller:NSObject,NSApplicationDelegate,ObservableObject {
  let on=automatic && pf.contains(rule)
  let off=manual && pf.contains("# manual "+rule) && !pf.contains(rule)
  login=menu.map{$0 && on}
- systemStart=on && menu==true ? "已启用" : off && menu==false ? "已禁用":"设置未同步"
+ systemStart=on && menu==true ? "On" : off && menu==false ? "Off":"Out of sync"
  }
  func setLogin(_ value:Bool){
  guard !busy else{return}
  run(value ? "autoon":"autooff")
  }
  func logs(){
- if !NSWorkspace.shared.open(URL(fileURLWithPath:root+"startup.log")){feedback="暂无日志"}
+ if !NSWorkspace.shared.open(URL(fileURLWithPath:root+"startup.log")){feedback="No log available"}
  }
- var title:String {rows.first ?? "连接中…"}
- var active:Bool {title=="防护正常"}
- var paused:Bool {title.hasPrefix("暂停")}
- var stopped:Bool {title=="已停止"}
+ var title:String {rows.first ?? "Connecting…"}
+ var active:Bool {title=="Protected"}
+ var paused:Bool {title.hasPrefix("Paused")}
+ var stopped:Bool {title=="Stopped"}
  var symbol:String {active ? "checkmark.shield.fill" : paused ? "pause.circle.fill" : stopped ? "xmark.shield.fill":"exclamationmark.shield.fill"}
  func applicationDidFinishLaunching(_ n:Notification){
  bar.button?.target=self
@@ -99,6 +120,11 @@ class Controller:NSObject,NSApplicationDelegate,ObservableObject {
  bar.button?.contentTintColor=active ? nil : paused ? .systemOrange:.systemRed
  bar.button?.toolTip="Anthropic Killer · "+title
  }
+ func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+    guard !busy else {return .terminateCancel}
+    run("quit")
+    return .terminateLater
+ }
  func run(_ requested:String){
  let op = requested=="restart" && FileManager.default.fileExists(atPath:root+"manual/"+jobs[0]+".plist") && ctl("print","system/"+jobs[0]) == nil ? "manualstart":requested
  guard !busy else{return}
@@ -120,11 +146,11 @@ class Controller:NSObject,NSApplicationDelegate,ObservableObject {
             switch status {
             case 0: break
             case 1:
-                if !self.rows.contains(where: { $0.hasPrefix(op=="software" ? "软件 ·" : "网段 ·") }) {
-                    self.feedback="检查失败"
+                if !self.rows.contains(where: { $0.hasPrefix(op=="software" ? "App ·" : "IP ranges ·") }) {
+                    self.feedback="Check failed"
                 }
-            case 4: self.feedback="更新中，稍后重试"
-            default: self.feedback="更新服务不可用"
+            case 4: self.feedback="Update in progress"
+            default: self.feedback="Updater unavailable"
             }
         }
     }
@@ -144,19 +170,24 @@ class Controller:NSObject,NSApplicationDelegate,ObservableObject {
  DispatchQueue.main.async {
     self.operation=""
     self.refresh()
+    if op=="quit" {
+        if !success && !result.contains("(-128)") { self.feedback="Couldn’t stop protection" }
+        NSApp.reply(toApplicationShouldTerminate:success)
+        return
+    }
     if setting {self.inspect()}
     if result.contains("(-128)") {return}
     if op=="test" {
-        self.testResult=success ? "网卡测试通过" : "网卡测试未通过"
+        self.testResult=success ? "Test passed" : "Test failed"
         self.feedback=self.testResult
     } else if !success {
         if result.contains("正在更新") || result.contains("更新正在进行") {
-            self.feedback="更新中，稍后重试"
+            self.feedback="Update in progress"
         } else {
-            self.feedback=setting ? "设置未保存" : "操作失败"
+            self.feedback=setting ? "Settings not saved" : "Action failed"
         }
     } else if setting && self.login != (op=="autoon") {
-        self.feedback="设置未同步"
+        self.feedback="Out of sync"
     }
  }
  }
@@ -175,7 +206,7 @@ struct Panel: View {
 
     func value(_ prefix: String) -> String {
         guard let line = model.rows.first(where: { $0.hasPrefix(prefix) }) else { return "—" }
-        return String(line.split(separator: "：").last ?? "—")
+        return line.components(separatedBy: ": ").last ?? "—"
     }
 
     func metric(_ name: String, _ text: String) -> some View {
@@ -188,15 +219,15 @@ struct Panel: View {
     func updateRow(_ key: String, _ name: String) -> some View {
         let line = model.rows.first { $0.hasPrefix(name + " ·") } ?? ""
         let raw = line.components(separatedBy: " · ").last ?? ""
-        let status = raw.isEmpty ? "未检查" : raw
+        let status = raw.isEmpty ? "Not checked" : raw
         return HStack(spacing: 8) {
             Text(name)
             if key == "software" { Text("v" + version).font(.caption).foregroundStyle(.secondary) }
             Spacer()
-            Text(model.checking == key ? "检查中…" : status)
+            Text(model.checking == key ? "Checking…" : status)
                 .font(.callout).foregroundStyle(.secondary).help(line)
-            Button("检查") { model.run(key) }
-                .controlSize(.small).disabled(!model.checking.isEmpty).accessibilityLabel("检查" + name + "更新")
+            Button("Check") { model.run(key) }
+                .controlSize(.small).disabled(!model.checking.isEmpty).accessibilityLabel("Check for " + name + " updates")
         }
     }
 
@@ -207,26 +238,47 @@ struct Panel: View {
                 Text(model.title).font(.system(size: 17, weight: .semibold))
                 Spacer()
                 if model.active {
-                    Menu("暂停") {
-                        Button("5 分钟") { model.run("pause") }
-                        Button("30 分钟") { model.run("pause30") }
-                        Button("1 小时") { model.run("pause60") }
+                    Menu("Pause") {
+                        Button("5 minutes") { model.run("pause") }
+                        Button("30 minutes") { model.run("pause30") }
+                        Button("1 hour") { model.run("pause60") }
                     }.fixedSize()
                 } else {
-                    Button(model.paused ? "恢复" : model.stopped ? "开启" : "重试") {
+                    Button(model.paused ? "Resume" : model.stopped ? "Start" : "Retry") {
                         model.run(model.paused || model.stopped ? "resume" : "restart")
                     }.buttonStyle(.borderedProminent)
                 }
             }
             if model.active {
+                VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     metric("IPv4", value("Anthropic IPv4"))
                     Divider()
                     metric("IPv6", value("Anthropic IPv6"))
                     Divider()
-                    metric("拦截包数", value("规则命中"))
+                    metric("Blocked", value("Packets"))
                 }.frame(height: 36).padding(.vertical, 10)
-                    .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                Divider().padding(.horizontal, 12)
+                let links = model.rows.filter { $0.hasPrefix("Uplink: ") }
+                VStack(spacing: 6) {
+                    if links.isEmpty {
+                        Text("Physical interface unavailable").foregroundStyle(.secondary)
+                    }
+                    if links.count > 1 && !links.contains(where: { $0.hasSuffix(" · Default") }) {
+                        Text("Available uplinks").font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ForEach(links, id: \.self) { link in
+                        HStack(spacing: 6) {
+                            Image(systemName: link.contains("Wi-Fi") ? "wifi" : "network")
+                            Text(String(link.dropFirst(8))).lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer()
+                            Image(systemName: "checkmark.shield.fill").foregroundStyle(.green)
+                            Text("Protected")
+                        }
+                    }
+                }.font(.callout).padding(.horizontal, 12).padding(.vertical, 9)
+                }.background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -237,39 +289,37 @@ struct Panel: View {
                 Text("Anthropic Killer for Mac").font(.headline)
                 Spacer()
                 Menu {
-                    Button("测试网卡") { model.run("test") }.disabled(!model.active)
-                    Button("重启防护") { model.run("restart") }
-                    if model.active {
-                        Button("停止防护", role: .destructive) { model.run("stop") }
-                    }
+                    Button("Test Interfaces") { model.run("test") }.disabled(!model.active)
+                    Button("Restart Protection") { model.run("restart") }
                     Divider()
-                    Button("退出菜单栏") { NSApp.terminate(nil) }
+                    Button("Diagnostics") { model.details = true }
+                    Button("Startup Log") { model.logs() }
+                    Divider()
+                    Button("Stop Protection and Quit") { NSApp.terminate(nil) }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title3)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("更多")
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
             }
             protection
             Divider()
             VStack(spacing: 9) {
-                Text("每周自动更新").font(.caption).foregroundStyle(.secondary)
+                Text("Weekly auto-updates").font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                updateRow("software", "软件")
-                updateRow("networks", "网段")
+                updateRow("software", "App")
+                updateRow("networks", "IP ranges")
             }
             Divider()
             HStack {
-                Text("登录时自动启动")
+                Text("Start at login")
                 Spacer()
-                if model.login == nil || model.systemStart == "设置未同步" {
+                if model.login == nil || model.systemStart == "Out of sync" {
                     Text(model.systemStart).font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle("登录时自动启动", isOn: Binding(get: { model.login == true }, set: model.setLogin))
+                Toggle("Start at login", isOn: Binding(get: { model.login == true }, set: model.setLogin))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(model.login == nil)
             }
-            HStack {
-                Button("诊断") { model.details = true }
-                Button("启动日志") { model.logs() }
-                Spacer()
+            if model.busy || !model.feedback.isEmpty {
+              HStack {
                 if model.busy {
                     ProgressView().controlSize(.small)
                     Text(model.progress)
@@ -277,16 +327,17 @@ struct Panel: View {
                     Text(model.feedback)
                 }
             }.buttonStyle(.link).font(.callout).foregroundStyle(.secondary).frame(height: 18)
+            }
         }
     }
 
     var diagnostics: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button { model.details = false } label: { Label("返回", systemImage: "chevron.left") }
+                Button { model.details = false } label: { Label("Back", systemImage: "chevron.left") }
                     .buttonStyle(.plain)
                 Spacer()
-                Text("诊断").font(.headline)
+                Text("Diagnostics").font(.headline)
             }
             Divider()
             ForEach(model.rows, id: \.self) { line in
@@ -295,7 +346,7 @@ struct Panel: View {
             if !model.testResult.isEmpty { Text(model.testResult) }
             Divider()
             HStack {
-                Button("测试网卡") { model.run("test") }.disabled(!model.active)
+                Button("Test Interfaces") { model.run("test") }.disabled(!model.active)
                 Spacer()
                 if model.busy { Text(model.progress).foregroundStyle(.secondary) }
             }
@@ -305,7 +356,7 @@ struct Panel: View {
     var body: some View {
         Group {
             if model.details { diagnostics } else { overview }
-        }.padding(16).frame(width: 330).fixedSize(horizontal: false, vertical: true)
+        }.padding(16).frame(width: 350).fixedSize(horizontal: false, vertical: true)
             .disabled(model.busy)
     }
 }

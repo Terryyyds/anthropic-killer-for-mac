@@ -7,7 +7,7 @@ export PATH
 umask 077
 
 PRODUCT_NAME="Anthropic Killer for Mac"
-PRODUCT_VERSION="0.1.0"
+PRODUCT_VERSION="0.1.1"
 ANCHOR_NAME="io.github.claude-killswitch.macos"
 ANCHOR_FILE="/etc/pf.anchors/${ANCHOR_NAME}"
 PF_CONF="/etc/pf.conf"
@@ -513,7 +513,7 @@ watch_rules() {
     enable_if_needed || :
   fi
   assert_secure_installation_paths
-  startup_log "守护启动 $started · 会话 $(sysctl -n kern.bootsessionuuid 2>/dev/null | cut -c1-8 || :)"
+  startup_log "Service started $started · session $(sysctl -n kern.bootsessionuuid 2>/dev/null | cut -c1-8 || :)"
   while :; do
     # The descriptor closes on exit, including a crash. Never suspend the watcher.
     exec 8> /var/run/local.claude.pf-lock
@@ -521,6 +521,10 @@ watch_rules() {
     if [[ -f "$flag" ]]; then
       deadline=$(cat "$flag" || echo -1)
       if [[ "$deadline" =~ ^[0-9]+$ ]] && (( deadline==0 || deadline>$(date +%s) )); then
+        # An external reload of pf.conf can repopulate the stopped anchor.
+        if [[ -n "$(/sbin/pfctl -a "$DAEMON_LABEL" -sr 2>/dev/null)" ]]; then
+          /sbin/pfctl -a "$DAEMON_LABEL" -F rules >/dev/null 2>&1 || :
+        fi
         exec 8>&-
         /bin/sleep 2
         continue
@@ -528,23 +532,23 @@ watch_rules() {
     fi
     read_ranges
     if ! configuration_complete; then
-      startup_log "配置待修复，等待物理接口或重新加载规则"
+      startup_log "Waiting for interfaces or rule repair"
       install_rules repair >/dev/null 2>&1
       ready=0
     elif ! runtime_rules_complete; then
-      startup_log "运行规则未就绪，尝试恢复"
+      startup_log "Restoring runtime rules"
       ensure_pf_runtime
       ready=0
     fi
     if [ "$ready" -eq 0 ]; then
       if ! runtime_rules_complete; then
-        startup_log "PF 回读未通过，1 秒后重试"
+        startup_log "PF verification failed, retrying in one second"
         exec 8>&-
         /bin/sleep 1
         continue
       fi
       ready=1
-      startup_log "PF 已启用 · 专用规则、IPv4/IPv6 表及物理接口回读通过"
+      startup_log "PF enabled · Rules, IPv4/IPv6 tables and interfaces verified"
     fi
     exec 8>&-
     /bin/sleep 10

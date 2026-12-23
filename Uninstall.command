@@ -13,7 +13,7 @@ for id in local.claude.update local.claude.monitor; do
  launchctl bootout system/$id || true
  rm -f /Library/LaunchDaemons/$id.plist
 done
-rm -f "/var/run/local.claude.menu.$(sysctl -n kern.bootsessionuuid).until"
+rm -f "/var/run/local.claude.menu.$(sysctl -n kern.bootsessionuuid).until"{,.quit,.seen,.tmp}
 mv "$d" "$d.removed.$(date +%s)"
 app='/Applications/Anthropic Killer for Mac.app'
 if [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == local.claude.menu ]]; then rm -rf "$app"; fi

@@ -3,6 +3,8 @@ mkdir -p "$p"
 id=local.claude.menu
 domain=gui/$(id -u)
 launchctl bootout "$domain/$id" 2>/dev/null || :
+# A manually opened copy is not owned by the LaunchAgent.
+pkill -TERM -u "$(id -u)" -fx '/Applications/Anthropic Killer for Mac[.]app/Contents/MacOS/Killer( .*)?' || :
 install -m 644 "$id.plist" "$p/$id.plist"
 if launchctl print-disabled "$domain" | grep '"local.claude.menu" => disabled'; then
  open '/Applications/Anthropic Killer for Mac.app'

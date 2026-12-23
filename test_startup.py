@@ -24,5 +24,5 @@ watch_rules
  for state,expected in [('Disabled','enable enumerate check check'),('Enabled','enumerate check check')]:
   r=subprocess.run(['/bin/bash','-c',s,'test',state],capture_output=True,text=True,timeout=4,check=True)
   assert r.stdout.split()==expected.split(),r
- assert Path(d,'log').read_text().count('回读通过')==2
+ assert Path(d,'log').read_text().count('interfaces verified')==2
  print('Startup ordering and log tests passed')

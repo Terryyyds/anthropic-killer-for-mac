@@ -13,7 +13,50 @@ pf_lock(){
 resume(){
  launchctl kickstart system/$a || return 1
  pfctl -a "$a" -f /etc/pf.anchors/$a || return 1
- rm -f "$flag"
+ rm -f "$flag" "$flag.quit"
+}
+menu_pid(){
+ pgrep -fx '/Applications/Anthropic Killer for Mac[.]app/Contents/MacOS/Killer( .*)?' | head -1
+}
+stop_session(){
+ # Serialize with repairs, expiry and range updates. Only flush our anchor.
+ local rules
+ [[ -n "$boot" ]] || return 1
+ echo 0 > "$flag.tmp" || return 1
+ if ! pfctl -a "$a" -F rules || ! rules=$(pfctl -a "$a" -sr) || [[ -n "$rules" ]]; then
+   rm -f "$flag.tmp"
+   if [[ ! -f "$flag" ]]; then pfctl -a "$a" -f /etc/pf.anchors/$a || :; fi
+   return 1
+ fi
+ echo "$1" > "$flag.quit" && mv "$flag.tmp" "$flag" || return 1
+ rm -f "$flag.seen"
+}
+track_menu(){
+ local pid old
+ pid=$(menu_pid)
+ if [[ -n "$pid" ]]; then
+   if [[ -f "$flag.quit" ]]; then
+     old=$(cat "$flag.quit") || return
+     [[ "$old" != "$pid" ]] || return 0
+     (pf_lock && [[ -f "$flag.quit" && "$(cat "$flag.quit")" == "$old" ]] && resume) || return 1
+   fi
+   echo "$pid" > "$flag.seen"
+ elif [[ -f "$flag.seen" ]]; then
+   (pf_lock && [[ -z "$(menu_pid)" ]] && stop_session "$(cat "$flag.seen")")
+ fi
+}
+uplinks(){
+ # Scoped defaults under TUN are candidates, not proof of per-flow routing.
+ { networksetup -listallhardwareports
+   netstat -rn
+ } | awk '
+ /^Hardware Port: / {sub(/^Hardware Port: /,""); port=$0}
+ /^Device:/ && $2 ~ /^(en|bridge)[0-9]+$/ {name[$2]=port}
+ $1=="default" && ($4 in name) && $3 ~ /U/ && $3 !~ /[RB]/ {
+   if(!seen[$4]++) order[++n]=$4
+   if($3 !~ /I/) primary[$4]=1
+ }
+ END {for(i=1;i<=n;i++){dev=order[i]; print "Uplink: " name[dev] " · " dev (primary[dev]?" · Default":"")}}'
 }
 if [[ "${1:-}" != watch ]]; then trap 'touch "$d/refresh"' EXIT; fi
 # Move only our launchd definitions. Running jobs and live PF rules stay intact.
@@ -86,6 +129,12 @@ set_startup(){
 case "${1:-}" in
 autoon|autooff) set_startup "$1" "$2"; exit;;
 manualstart) start_session; exit;;
+quit)
+ exec 9> /var/run/local.claude.tasks
+ /usr/bin/lockf -st 3 9 || exit 1
+ pf_lock
+ stop_session "$(menu_pid)"
+ exit;;
 pause|pause30|pause60|stop)
  pf_lock
  case "$1" in pause) seconds=300;; pause30) seconds=1800;; pause60) seconds=3600;; stop) seconds=0;; esac
@@ -116,16 +165,17 @@ watch) ;;
 *) exit 1;;
 esac
 while :; do
+ track_menu || :
  now=$(date +%s)
  deadline=$(cat "$flag" 2>/dev/null || echo -1)
  if (( deadline > 0 && now >= deadline )); then
-   if (pf_lock && resume); then deadline=-1; fi
+   if (pf_lock && [[ "$(cat "$flag")" == "$deadline" ]] && resume); then deadline=-1; fi
  fi
  {
    if (( deadline==0 )); then echo 已停止
    elif (( deadline>now )); then echo "暂停至 $(date -r "$deadline" +%T)"
    elif (( deadline>0 )); then echo 防护恢复异常
-   elif "$k" status >"$d/raw" 2>&1; then echo 防护正常
+   elif "$k" status >"$d/raw" 2>&1; then echo 防护正常; uplinks
    else echo 防护异常; fi
    if (( deadline<0 )); then
      grep -E '^(Anthropic IPv|pf 状态|自动守护|物理接口覆盖|官方入站|物理出口)' "$d/raw" || true
@@ -136,6 +186,7 @@ while :; do
  mv "$d/new" "$d/status"
  for tick in 1 2 3 4 5 6 7 8 9 10; do
    sleep 1
+   if [[ -e "$flag.quit" && "$tick" == 2 ]]; then break; fi
    [[ -e "$d/refresh" ]] && { rm -f "$d/refresh"; break; }
  done
 done
