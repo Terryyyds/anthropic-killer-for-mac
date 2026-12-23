@@ -6,7 +6,7 @@
 
 支持 macOS 12 及以上版本，兼容 Apple Silicon 与 Intel。
 
-1. 从 [Releases](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/latest) 下载 **Anthropic-Killer-for-Mac-0.1.2.dmg** 与 SHA256SUMS。可在下载目录运行 `shasum -a 256 -c SHA256SUMS --ignore-missing` 核对磁盘映像。
+1. 从 [Releases](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/latest) 下载 **Anthropic-Killer-for-Mac-*.dmg** 与 SHA256SUMS。可在下载目录运行 `shasum -a 256 -c SHA256SUMS --ignore-missing` 核对磁盘映像。
 2. 打开 DMG，双击 **Anthropic Killer for Mac.pkg**，按系统提示授权。安装器会写入应用、PF 规则、后台服务和当前用户的登录项。
 3. 菜单栏出现盾牌后即可推出 DMG。无需额外安装 Python 或 Homebrew。
 
@@ -27,3 +27,12 @@
 系统每 6 小时检查两个任务是否到期，每项成功后 7 天再次联网，失败后下次重试。菜单中的“Check”通过本机套接字唤醒更新服务，无需重复认证。服务仅接受当前控制台用户的两种固定请求，10 秒内重复检查会复用结果。安装时授权一次。暂停、恢复、退出、重启防护、网卡测试和修改自启由 launchd 按需启动的控制服务处理。服务检查前台用户、进程路径和代码签名哈希，只执行固定操作。卸载仍需管理员授权。仅从 GitHub 最新正式版接收更高的 vX.Y.Z，先校验固定 Ed25519 公钥的独立签名和包内版本，才运行安装。菜单进程下次启动使用新版。网段只接受两个来源均通过格式检查的完整结果，PF 回读失败时尝试恢复原表。
 
 使用 Xcode 命令行工具执行 `./build`，生成 build-dir/AK.zip。构建 DMG 另需 Python 3 和 ds_store 1.3.1，安装后执行 `./package`。可通过 APP_IDENTITY 与 INSTALLER_IDENTITY 指定本机签名身份，公证需要另外完成。维护者以 swift sign.swift build-dir/AK.zip 生成 AK.zip.sig，与 DMG 和 SHA256SUMS 一起发布。密钥由 swift sign.swift init 在本机生成，须先设置 umask 077，私钥不要上传。分叉项目应替换 public.key 和 update 中的仓库地址。发布前运行 python3 test_startup.py、python3 test_autostart.py、python3 tests.py 和 python3 test_acceptance.py。
+
+## 发布维护
+
+固定使用 `release` 分支。每次仅保留一份待发布文件，版本标签指向 `main` 的源码提交。私钥留在本机。已发布版本以 GitHub Releases 为准。
+
+1. 在 Mac 上构建、签名并实机验收。将 AK.zip、AK.zip.sig、对应版本的 DMG 和 SHA256SUMS 放入 `outputs/vX.Y.Z/`。发布说明另存为 `work/notes.md`。确认源码已同步至 main 且工作区干净。
+2. 已配置 Git 写权限时，在仓库根目录执行 `python3 .github/stage.py outputs/vX.Y.Z --publish work/notes.md --push`。省略 `--publish work/notes.md` 仅校验已发布版本，不会创建标签。省略 `--push` 仅生成本地暂存提交和 JSON 清单。
+3. 使用 GitHub 连接器时省略 `--push`。从清单的 commit 读取 dist 下的文件，按原始字节创建 blob 并核对 SHA。以 base 为基础创建 entries 对应的树，核对 tree 后以 parent 为唯一父提交、message 为标题创建提交。首次创建 release，之后用 previous 作为 expected_sha 更新 release（force=true）。分支已变化时停止并检查，不要覆盖未知提交。
+4. 在 Actions 查看 Publish Mac release。它校验源码、包内版本、文件摘要和 Ed25519 签名，仅在有明确发布标记且版本更高时创建 Release，随后下载复核。已有标签不会被覆盖。发布失败时先检查运行日志和草稿。
