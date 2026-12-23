@@ -1,6 +1,18 @@
 import Cocoa
 let root="/var/db/local.claude.menu/"
 let file=root+"status"
+// Capture before the updater replaces the bundle. Read the installed plist uncached.
+let runningVersion=Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+func appUpdateLine(_ line:String, running:String, installed:String?, recorded:String?)->String {
+ let current=line.isEmpty ? "App · Not checked" : line
+ let fields=current.components(separatedBy:" · ")
+ let prefix=fields.dropLast().joined(separator:" · ")+" · "
+ guard let installed=installed, installed==recorded, running != "—" else {
+    return fields.last=="Up to date" ? prefix+"Version mismatch" : current
+ }
+ if installed != running {return prefix+"Reopen for v"+installed}
+ return current
+}
 func readStatus()->[String]{
  let time=(try? FileManager.default.attributesOfItem(atPath:file)[.modificationDate]) as? Date
  guard let t=time, t.timeIntervalSinceNow > -35,let raw=try? String(contentsOfFile:file,encoding:.utf8) else{return ["Connecting…"]}
@@ -9,7 +21,13 @@ func readStatus()->[String]{
  if let line=try? String(contentsOfFile:root+key+".result",encoding:.utf8){rows.append(line.trimmingCharacters(in:.whitespacesAndNewlines))}
  }
  rows.append("Updated "+DateFormatter.localizedString(from:t,dateStyle:.none,timeStyle:.medium))
- return rows.map(english)
+ var display=rows.map(english)
+ let recorded=(try? String(contentsOfFile:root+"version",encoding:.utf8))?.trimmingCharacters(in:.whitespacesAndNewlines)
+ let installed=NSDictionary(contentsOfFile:"/Applications/Anthropic Killer for Mac.app/Contents/Info.plist")?["CFBundleShortVersionString"] as? String
+ let index=display.firstIndex { $0.hasPrefix("App · ") }
+ let line=appUpdateLine(index.map { display[$0] } ?? "",running:runningVersion,installed:installed,recorded:recorded)
+ if let i=index {display[i]=line} else {display.insert(line,at:display.count-1)}
+ return display
 }
 // Older services and cached update results use the original status protocol.
 func english(_ line:String)->String {
@@ -217,7 +235,7 @@ app.run()
 struct Panel: View {
     @ObservedObject var model: Controller
     var tint: Color { model.active ? .green : model.paused ? .orange : .secondary }
-    var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—" }
+    var version: String { runningVersion }
 
     func value(_ prefix: String) -> String {
         guard let line = model.rows.first(where: { $0.hasPrefix(prefix) }) else { return "—" }

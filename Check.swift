@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import CryptoKit
 
 enum Invalid: Error { case input }
@@ -52,8 +52,48 @@ func parse(_ doc:String,_ dd:Data) throws -> String {
     }
     return output
 }
+// Invoked only as the logged-in user, after a successful installation.
+// Normal termination would call Stop Protection and Quit. Keep the old process
+// alive until Launch Services confirms that its replacement has launched.
+func relaunchMenu(_ pid:pid_t) throws {
+    let url=URL(fileURLWithPath:"/Applications/Anthropic Killer for Mac.app")
+    let id="local.claude.menu"
+    guard geteuid() != 0, pid>1, let old=NSRunningApplication(processIdentifier:pid),
+          old.bundleIdentifier==id, !old.isTerminated else {throw Invalid.input}
+    let config=NSWorkspace.OpenConfiguration()
+    config.activates=false
+    config.createsNewApplicationInstance=true
+    config.promptsUserIfNeeded=false
+    var replacement:NSRunningApplication?
+    var finished=false
+    NSWorkspace.shared.openApplication(at:url,configuration:config) { app,error in
+        DispatchQueue.main.async {
+            if error==nil {replacement=app}
+            finished=true
+        }
+    }
+    func waitFor(_ condition:()->Bool)->Bool {
+        let limit=ProcessInfo.processInfo.systemUptime+12
+        while !condition() && ProcessInfo.processInfo.systemUptime<limit {
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.1))
+        }
+        return condition()
+    }
+    guard waitFor({finished}), let next=replacement, next.processIdentifier != pid,
+          next.bundleIdentifier==id, next.bundleURL?.path==url.path else {throw Invalid.input}
+    guard waitFor({next.isFinishedLaunching || next.isTerminated}), !next.isTerminated else {
+        if !next.isTerminated {next.forceTerminate()}
+        throw Invalid.input
+    }
+    guard old.isTerminated || old.forceTerminate(), waitFor({old.isTerminated}),
+          !next.isTerminated else {throw Invalid.input}
+    print("Menu switched from \(pid) to \(next.processIdentifier)")
+}
 do {
     switch args[1] {
+    case "relaunch":
+        guard args.count==3,let pid=pid_t(args[2]) else {throw Invalid.input}
+        try relaunchMenu(pid)
     case "ranges": print(try parse(String(decoding:data(2),as:UTF8.self),data(3)),terminator:"")
     case "latest":
         guard let meta=try JSONSerialization.jsonObject(with:data(2)) as? [String:Any],

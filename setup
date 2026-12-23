@@ -58,7 +58,16 @@ for arch in arm64 x86_64; do
  printf 'cdhash H"%s" or ' "$hash"
 done > "$b/pins"
 sed 's/ or $//' "$b/pins" > "$b/policy"
-# A silent update leaves the previous menu process alive until the next launch.
+# Keep the previous signature valid during handoff or if launch services fails.
+menu_user=0
+old_menu=""
+menu_pids(){
+ pgrep -u "$menu_user" -fx '/Applications/Anthropic Killer for Mac[.]app/Contents/MacOS/Killer( .*)?' || :
+}
+if [[ ${1:-} == automatic ]]; then
+ menu_user=$(stat -f %u /dev/console)
+ if [[ "$menu_user" -gt 0 ]]; then old_menu=$(menu_pids); fi
+fi
 if [[ ${1:-} == automatic && -f "$b/menu.requirement" ]]; then
  sed -n '1s/^/or /p' "$b/menu.requirement" >> "$b/policy"
 fi
@@ -141,3 +150,12 @@ if [[ ${1:-} != automatic ]]; then
 fi
 trap - EXIT
 echo "已安装 $version · 备份 $b"
+# Only a live foreground session needs a handoff. Never restart a closed app,
+# run the GUI as root, or roll back a committed upgrade on a launch error.
+if [[ "$old_menu" =~ ^[0-9]+$ && "$(stat -f %u /dev/console)" == "$menu_user" &&
+      "$(menu_pids)" == "$old_menu" ]]; then
+ if ! (cd / && launchctl asuser "$menu_user" /usr/bin/sudo -H -u "#$menu_user" \
+      "$d/Check" relaunch "$old_menu" 8>&- 9>&-); then
+   echo "Menu handoff failed. Reopen the app to finish switching versions." >&2
+ fi
+fi
