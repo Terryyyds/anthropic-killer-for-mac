@@ -6,13 +6,13 @@
 
 支持 macOS 12 及以上版本，兼容 Apple Silicon 与 Intel。
 
-1. 从 [Releases](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/latest) 下载 **Anthropic-Killer-for-Mac-0.1.1.dmg** 与 SHA256SUMS。可在下载目录运行 `shasum -a 256 -c SHA256SUMS --ignore-missing` 核对磁盘映像。
+1. 从 [Releases](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/latest) 下载 **Anthropic-Killer-for-Mac-0.1.2.dmg** 与 SHA256SUMS。可在下载目录运行 `shasum -a 256 -c SHA256SUMS --ignore-missing` 核对磁盘映像。
 2. 打开 DMG，双击 **Anthropic Killer for Mac.pkg**，按系统提示授权。安装器会写入应用、PF 规则、后台服务和当前用户的登录项。
 3. 菜单栏出现盾牌后即可推出 DMG。无需额外安装 Python 或 Homebrew。
 
 本版使用本地临时签名，未经 Apple 公证。Gatekeeper 可能阻止安装。可审阅源码后自行构建。AK.zip 与 AK.zip.sig 供应用自动更新使用。完整卸载请解压对应版本 AK.zip，运行 Uninstall.command。单独删除应用会保留系统服务。
 
-升级前请恢复暂停中的防护。沿用原项目 PF 锚点及服务标识，接替旧守护和当前用户的菜单启动项。旧版程序文件保留，不应再单独运行旧安装器。“Start at login”统一控制当前用户的菜单栏和整台 Mac 的防护、监测与更新服务。开启后防护优先在开机时启动，登录后显示菜单。关闭不停止当前防护，下次开机后需手动打开应用并授权启动服务。首次注册锚点可能重新加载系统 pf.conf，请先确认与自定义 PF 或企业管理策略兼容。
+升级前请恢复暂停中的防护。沿用原项目 PF 锚点及服务标识，接替旧守护和当前用户的菜单启动项。旧版程序文件保留，不应再单独运行旧安装器。“Start at login”统一控制当前用户的菜单栏和整台 Mac 的防护、监测与更新服务。开启后防护优先在开机时启动，登录后显示菜单。关闭不停止当前防护，下次开机后需手动打开应用。首次注册锚点可能重新加载系统 pf.conf，请先确认与自定义 PF 或企业管理策略兼容。
 
 ## 防护范围
 
@@ -24,6 +24,6 @@
 
 ## 更新与构建
 
-系统每 6 小时检查两个任务是否到期，每项成功后 7 天再次联网，失败后下次重试。菜单中的“Check”通过本机套接字唤醒更新服务，无需重复认证。服务仅接受当前控制台用户的两种固定请求，10 秒内重复检查会复用结果。安装、修改自启和控制防护仍需系统授权。仅从 GitHub 最新正式版接收更高的 vX.Y.Z，先校验固定 Ed25519 公钥的独立签名和包内版本，才运行安装。菜单进程下次启动使用新版。网段只接受两个来源均通过格式检查的完整结果，PF 回读失败时尝试恢复原表。
+系统每 6 小时检查两个任务是否到期，每项成功后 7 天再次联网，失败后下次重试。菜单中的“Check”通过本机套接字唤醒更新服务，无需重复认证。服务仅接受当前控制台用户的两种固定请求，10 秒内重复检查会复用结果。安装时授权一次。暂停、恢复、退出、重启防护、网卡测试和修改自启由 launchd 按需启动的控制服务处理。服务检查前台用户、进程路径和代码签名哈希，只执行固定操作。卸载仍需管理员授权。仅从 GitHub 最新正式版接收更高的 vX.Y.Z，先校验固定 Ed25519 公钥的独立签名和包内版本，才运行安装。菜单进程下次启动使用新版。网段只接受两个来源均通过格式检查的完整结果，PF 回读失败时尝试恢复原表。
 
 使用 Xcode 命令行工具执行 `./build`，生成 build-dir/AK.zip。构建 DMG 另需 Python 3 和 ds_store 1.3.1，安装后执行 `./package`。可通过 APP_IDENTITY 与 INSTALLER_IDENTITY 指定本机签名身份，公证需要另外完成。维护者以 swift sign.swift build-dir/AK.zip 生成 AK.zip.sig，与 DMG 和 SHA256SUMS 一起发布。密钥由 swift sign.swift init 在本机生成，须先设置 umask 077，私钥不要上传。分叉项目应替换 public.key 和 update 中的仓库地址。发布前运行 python3 test_startup.py、python3 test_autostart.py、python3 tests.py 和 python3 test_acceptance.py。

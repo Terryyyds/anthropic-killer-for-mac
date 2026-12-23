@@ -9,7 +9,7 @@ exec 9> /var/run/local.claude.tasks
 exec 8> /var/run/local.claude.pf-lock
 /usr/bin/lockf -st 5 8 || exit 1
 "$d/guard" uninstall
-for id in local.claude.update local.claude.monitor; do
+for id in local.claude.control local.claude.update local.claude.monitor; do
  launchctl bootout system/$id || true
  rm -f /Library/LaunchDaemons/$id.plist
 done

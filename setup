@@ -20,6 +20,7 @@ test ! -f "/var/run/local.claude.menu.$(sysctl -n kern.bootsessionuuid).until" |
 codesign --verify --strict "$app"
 codesign --verify --strict Check
 codesign --verify --strict Request
+codesign --verify --strict Control
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 if [[ -e "$d" ]]; then
  test "$(stat -f %u "$d")" = 0
@@ -31,21 +32,36 @@ if [[ -e "$target" ]]; then
  test "$(plutil -extract CFBundleIdentifier raw "$target/Contents/Info.plist")" = local.claude.menu
 fi
 b=$(mktemp -d "$d/backup.XXXXXX")
-jobs=("$a" local.claude.monitor)
+# The control socket must be available even when login startup is off.
+job_dir(){
+ if [[ "$1" == local.claude.control ]]; then echo /Library/LaunchDaemons; else echo "$ld"; fi
+}
+jobs=("$a" local.claude.monitor local.claude.control)
 if [[ ${1:-} != automatic ]]; then jobs+=(local.claude.update); fi
-files=(guard monitor update Check Request ranges public.key version)
+files=(guard monitor update Check Request Control menu.requirement ranges public.key version)
 cp -p /etc/pf.conf "$b/pf.conf"
 if [[ -e "$anchor" ]]; then cp -p "$anchor" "$b/anchor"; fi
 for f in "${files[@]}"; do
  if [[ -f "$d/$f" ]]; then cp -p "$d/$f" "$b/$f"; fi
 done
 for job in "${jobs[@]}"; do
- if [[ -f "$ld/$job.plist" ]]; then cp -p "$ld/$job.plist" "$b/"; fi
+ if [[ -f "$(job_dir "$job")/$job.plist" ]]; then cp -p "$(job_dir "$job")/$job.plist" "$b/"; fi
 done
 ditto --noextattr "$app" "$b/new.app"
 chown -R root:wheel "$b/new.app"
 chmod -R go-w "$b/new.app"
 codesign --verify --strict "$b/new.app"
+# Pin both slices of the verified app, including ad hoc builds.
+for arch in arm64 x86_64; do
+ hash=$(codesign -dv --arch "$arch" --verbose=4 "$b/new.app" 2>&1 | sed -n 's/^CDHash=//p')
+ [[ "$hash" =~ ^[0-9a-f]{40}$ ]]
+ printf 'cdhash H"%s" or ' "$hash"
+done > "$b/pins"
+sed 's/ or $//' "$b/pins" > "$b/policy"
+# A silent update leaves the previous menu process alive until the next launch.
+if [[ ${1:-} == automatic && -f "$b/menu.requirement" ]]; then
+ sed -n '1s/^/or /p' "$b/menu.requirement" >> "$b/policy"
+fi
 stop(){
  if launchctl print "system/$1" >/dev/null 2>&1; then launchctl bootout "system/$1"; fi
  for i in {1..30}; do
@@ -56,7 +72,7 @@ stop(){
 }
 start(){
  for i in {1..20}; do
-   if launchctl bootstrap system "$ld/$1.plist" 2>/dev/null; then return 0; fi
+   if launchctl bootstrap system "$(job_dir "$1")/$1.plist" 2>/dev/null; then return 0; fi
    sleep 1
  done
  echo "注册失败 $1" >&2
@@ -84,16 +100,16 @@ rollback(){
  fi
  for job in "${jobs[@]}"; do
    if [[ -e "$b/$job.plist" ]]; then
-     cp -p "$b/$job.plist" "$ld/"
+     cp -p "$b/$job.plist" "$(job_dir "$job")/"
      start "$job"
-   else rm -f "$ld/$job.plist"; fi
+   else rm -f "$(job_dir "$job")/$job.plist"; fi
  done
  exit "$rc"
 }
 trap rollback EXIT
 trap 'exit 1' INT TERM HUP
 for job in "${jobs[@]}"; do stop "$job"; done
-for f in guard monitor Check Request update public.key; do
+for f in guard monitor Check Request Control update public.key; do
  install -o root -g wheel -m 755 "$f" "$b/next"
  mv -f "$b/next" "$d/$f"
 done
@@ -111,6 +127,11 @@ launchctl print system/local.claude.monitor | grep 'state = running'
 if [[ -e "$target" ]]; then mv "$target" "$b/old.app"; else touch "$b/fresh"; fi
 mv "$b/new.app" "$target"
 codesign --verify --strict "$target"
+install -o root -g wheel -m 644 "$b/policy" "$d/menu.requirement"
+install -o root -g wheel -m 644 local.claude.control.plist /Library/LaunchDaemons/
+launchctl enable system/local.claude.control
+start local.claude.control
+test -S /var/run/local.claude.control.sock
 echo "$version" > "$d/version"
 install -o root -g wheel -m 644 local.claude.update.plist "$ld/"
 if [[ ${1:-} != automatic ]]; then

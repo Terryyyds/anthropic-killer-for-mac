@@ -25,6 +25,8 @@ codesign --verify --strict "$app"
 compile Check "$out/Check"
 clang -Wall -Wextra -Werror -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 request.c -o "$out/Request"
 codesign "${sign_flags[@]}" "$out/Request"
+clang -Wall -Wextra -Werror -Os -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -framework Foundation -framework Security Control.m -o "$out/Control"
+codesign "${sign_flags[@]}" "$out/Control"
 cp guard monitor update setup ranges public.key local*.plist Install.command Uninstall.command README.md LICENSE "$out/"
 chmod 755 "$out"/{guard,monitor,update,setup,*.command}
 cd "$b"
