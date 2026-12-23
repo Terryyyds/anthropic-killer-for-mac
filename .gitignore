@@ -1,0 +1,12 @@
+/build-dir/
+/work/
+/outputs/
+.DS_Store
+__pycache__/
+.venv/
+*.p12
+*.p8
+*.pem
+release.key
+.env
+.env.*

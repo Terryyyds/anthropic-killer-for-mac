@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+b="$PWD/build-dir"
+v=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+tmp=$(mktemp -d "$b/dmg.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+scripts="$tmp/scripts"
+disk="$tmp/disk"
+mkdir "$scripts" "$disk"
+cp "$b/AK.zip" user-install packaging/postinstall "$scripts/"
+chmod 755 "$scripts/postinstall"
+cp packaging/ReadMe.txt "$disk/Read Me.txt"
+pkg="$disk/Anthropic Killer for Mac.pkg"
+flags=()
+if [[ -n "${INSTALLER_IDENTITY:-}" ]]; then flags=(--sign "$INSTALLER_IDENTITY" --timestamp); fi
+COPYFILE_DISABLE=1 pkgbuild --nopayload --scripts "$scripts" --identifier io.github.terryyyds.anthropic-killer --version "$v" ${flags[@]+"${flags[@]}"} "$pkg"
+python3 packaging/layout.py "$disk"
+dmg="$b/Anthropic-Killer-for-Mac-$v.dmg"
+hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname "Anthropic Killer for Mac" -srcfolder "$disk" "$dmg"
+if [[ -n "${APP_IDENTITY:-}" ]]; then codesign --sign "$APP_IDENTITY" --timestamp "$dmg"; fi
+hdiutil verify -quiet "$dmg"
+echo "$dmg"

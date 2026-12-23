@@ -1,0 +1,122 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+umask 022
+[[ $EUID == 0 ]]
+cd "$(dirname "$0")"
+d=/var/db/local.claude.menu
+a=io.github.claude-killswitch.macos
+ld=/Library/LaunchDaemons
+if [[ -f "$d/manual/$a.plist" ]]; then ld="$d/manual"; fi
+if [[ ${1:-} != automatic ]]; then
+ exec 9> /var/run/local.claude.tasks
+ /usr/bin/lockf -st 5 9 || { echo '正在更新，稍后重试'; exit 1; }
+fi
+app='Anthropic Killer for Mac.app'
+target="/Applications/$app"
+anchor=/etc/pf.anchors/$a
+test ! -L "$d" && test ! -L "$target" || exit 1
+test ! -f "/var/run/local.claude.menu.$(sysctl -n kern.bootsessionuuid).until" || { echo '请先恢复防护'; exit 1; }
+codesign --verify --strict "$app"
+codesign --verify --strict Check
+codesign --verify --strict Request
+version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+if [[ -e "$d" ]]; then
+ test "$(stat -f %u "$d")" = 0
+ test "$(stat -f %Lp "$d")" = 755
+else
+ install -d -o root -g wheel -m 755 "$d"
+fi
+if [[ -e "$target" ]]; then
+ test "$(plutil -extract CFBundleIdentifier raw "$target/Contents/Info.plist")" = local.claude.menu
+fi
+b=$(mktemp -d "$d/backup.XXXXXX")
+jobs=("$a" local.claude.monitor)
+if [[ ${1:-} != automatic ]]; then jobs+=(local.claude.update); fi
+files=(guard monitor update Check Request ranges public.key version)
+cp -p /etc/pf.conf "$b/pf.conf"
+if [[ -e "$anchor" ]]; then cp -p "$anchor" "$b/anchor"; fi
+for f in "${files[@]}"; do
+ if [[ -f "$d/$f" ]]; then cp -p "$d/$f" "$b/$f"; fi
+done
+for job in "${jobs[@]}"; do
+ if [[ -f "$ld/$job.plist" ]]; then cp -p "$ld/$job.plist" "$b/"; fi
+done
+ditto --noextattr "$app" "$b/new.app"
+chown -R root:wheel "$b/new.app"
+chmod -R go-w "$b/new.app"
+codesign --verify --strict "$b/new.app"
+stop(){
+ if launchctl print "system/$1" >/dev/null 2>&1; then launchctl bootout "system/$1"; fi
+ for i in {1..30}; do
+   if ! launchctl print "system/$1" >/dev/null 2>&1; then return 0; fi
+   sleep 1
+ done
+ return 1
+}
+start(){
+ for i in {1..20}; do
+   if launchctl bootstrap system "$ld/$1.plist" 2>/dev/null; then return 0; fi
+   sleep 1
+ done
+ echo "注册失败 $1" >&2
+ return 1
+}
+rollback(){
+ rc=$?
+ trap - EXIT
+ set +e
+ echo "安装失败，恢复备份 $b" >&2
+ for job in "${jobs[@]}"; do stop "$job"; done
+ if [[ -e "$b/old.app" || -e "$b/fresh" ]]; then
+   if [[ -e "$target" ]]; then mv "$target" "$b/failed.app"; fi
+   if [[ -e "$b/old.app" ]]; then mv "$b/old.app" "$target"; fi
+ fi
+ for f in "${files[@]}"; do
+   if [[ -f "$b/$f" ]]; then cp -p "$b/$f" "$d/$f"; else rm -f "$d/$f"; fi
+ done
+ if [[ -f "$b/anchor" ]]; then cp -p "$b/anchor" "$anchor"; else rm -f "$anchor"; fi
+ if cmp -s /etc/pf.conf "$b/pf.conf" && [[ -f "$b/anchor" ]]; then
+   pfctl -a "$a" -f "$anchor"
+ else
+   cp -p "$b/pf.conf" /etc/pf.conf
+   pfctl -f /etc/pf.conf
+ fi
+ for job in "${jobs[@]}"; do
+   if [[ -e "$b/$job.plist" ]]; then
+     cp -p "$b/$job.plist" "$ld/"
+     start "$job"
+   else rm -f "$ld/$job.plist"; fi
+ done
+ exit "$rc"
+}
+trap rollback EXIT
+trap 'exit 1' INT TERM HUP
+for job in "${jobs[@]}"; do stop "$job"; done
+for f in guard monitor Check Request update public.key; do
+ install -o root -g wheel -m 755 "$f" "$b/next"
+ mv -f "$b/next" "$d/$f"
+done
+if [[ ! -f "$d/ranges" ]]; then install -m 644 ranges "$d/ranges"; fi
+"$d/guard" install
+install -o root -g wheel -m 644 local.claude.monitor.plist "$ld/"
+launchctl enable system/local.claude.monitor
+start local.claude.monitor
+for i in {1..12}; do
+ if "$d/guard" status >/dev/null && launchctl print system/local.claude.monitor | grep 'state = running' >/dev/null; then break; fi
+ sleep 1
+done
+"$d/guard" status
+launchctl print system/local.claude.monitor | grep 'state = running'
+if [[ -e "$target" ]]; then mv "$target" "$b/old.app"; else touch "$b/fresh"; fi
+mv "$b/new.app" "$target"
+codesign --verify --strict "$target"
+echo "$version" > "$d/version"
+install -o root -g wheel -m 644 local.claude.update.plist "$ld/"
+if [[ ${1:-} != automatic ]]; then
+ exec 9>&-
+ launchctl enable system/local.claude.update
+ start local.claude.update
+fi
+trap - EXIT
+echo "已安装 $version · 备份 $b"

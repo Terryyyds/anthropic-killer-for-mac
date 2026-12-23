@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+[[ "$3" == "/" ]] || { echo "Select the startup disk."; exit 1; }
+uid=$(stat -f %u /dev/console)
+[[ "$uid" -gt 0 ]] && launchctl print "gui/$uid" >/dev/null || { echo "Log in before installing."; exit 1; }
+cd "$(dirname "$0")"
+d=/var/db/local.claude.menu
+tmp=$(mktemp -d /private/tmp/ak-install.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+cp user-install "$tmp/"
+ditto -x -k AK.zip "$tmp"
+cd "$tmp/AK"
+/bin/bash setup
+install -m 644 -o root -g wheel local.claude.menu.plist "$d/"
+cd "$d"
+launchctl asuser "$uid" /usr/bin/sudo -H -u "#$uid" /bin/bash -es < "$tmp/user-install"

@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+b="$PWD/build-dir"
+out="$b/AK"
+app="$out/Anthropic Killer for Mac.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$b/AppIcon.iconset"
+swift -module-cache-path "$b/cache" packaging/icon.swift "$b/AppIcon.iconset"
+iconutil -c icns "$b/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+cp LICENSE "$app/Contents/Resources/"
+identity=${APP_IDENTITY:--}
+sign_flags=(--force --options runtime --sign "$identity")
+if [[ "$identity" != - ]]; then sign_flags+=(--timestamp); fi
+cp Info.plist "$app/Contents/"
+compile(){
+ for arch in arm64 x86_64; do
+   swiftc -Osize -module-cache-path "$b/cache" -target "$arch-apple-macos12.0" "$1.swift" -o "$b/$1-$arch"
+ done
+ lipo -create "$b/$1-arm64" "$b/$1-x86_64" -output "$2"
+ codesign "${sign_flags[@]}" "$2"
+}
+compile main "$app/Contents/MacOS/Killer"
+codesign "${sign_flags[@]}" "$app"
+codesign --verify --strict "$app"
+compile Check "$out/Check"
+clang -Wall -Wextra -Werror -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 request.c -o "$out/Request"
+codesign "${sign_flags[@]}" "$out/Request"
+cp guard monitor update setup ranges public.key local*.plist Install.command Uninstall.command README.md LICENSE "$out/"
+chmod 755 "$out"/{guard,monitor,update,setup,*.command}
+cd "$b"
+ditto -c -k --keepParent --norsrc AK AK.zip

@@ -1,0 +1,94 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+umask 022
+d=/var/db/local.claude.menu
+cd "$d"
+repo=Terryyyds/anthropic-killer-for-mac
+[[ $EUID == 0 ]]
+if [[ "$1" == scheduled ]]; then
+ for key in networks software; do
+   last=$(stat -f %m "$key.ok" 2>/dev/null || echo 0)
+   if (( $(date +%s)-last >= 604800 )); then "$d/update" "$key" || :; fi
+ done
+ exit
+fi
+case "$1" in networks) title=网段;; software) title=软件;; *) exit 2;; esac
+key=$1
+exec 9> /var/run/local.claude.tasks
+/usr/bin/lockf -st 0 9 || exit 4
+tmp=$(mktemp -d "$d/tmp.XXXXXX")
+failure='检查失败'
+pf_lock(){
+ exec 8> /var/run/local.claude.pf-lock
+ /usr/bin/lockf -st 4 8 || { failure='稍后重试'; return 1; }
+}
+finish(){
+ rc=$?
+ trap - EXIT
+ set +e
+ if [[ -f "$tmp/restore" ]]; then
+    mv -f "$tmp/restore" ranges
+    ./guard apply || failure='回退失败'
+ fi
+ if ((rc)); then result="$failure"; else touch "$d/$key.ok"; fi
+ printf '%s · %s · %s\n' "$title" "$(date '+%m-%d %H:%M')" "$result" > "$tmp/line"
+ mv -f "$tmp/line" "$d/$key.result"
+ echo "$rc" > "$tmp/code"
+ mv -f "$tmp/code" "$d/$key.code"
+ rm -rf "$tmp"
+ exit "$rc"
+}
+trap finish EXIT
+trap 'exit 1' TERM HUP INT
+fetch(){
+ curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 12 --max-time 90 --max-filesize "$3" "$1" -o "$tmp/$2" || return 1
+ test "$(stat -f %z "$tmp/$2")" -le "$3"
+}
+if [[ "$key" == networks ]]; then
+ fetch https://platform.claude.com/docs/en/api/ip-addresses.md ip 524288
+ fetch https://ip-ranges.us5.datadoghq.com/ dd 2097152
+ ./Check ranges "$tmp/ip" "$tmp/dd" > "$tmp/ranges"
+ if cmp -s ranges "$tmp/ranges"; then result='已是最新'; exit; fi
+ pf_lock
+ failure='恢复防护后重试'
+ test ! -f "/var/run/local.claude.menu.$(sysctl -n kern.bootsessionuuid).until"
+ failure='应用失败'
+ ./guard status >/dev/null
+ cp ranges "$tmp/restore"
+ mv "$tmp/ranges" ranges
+ ./guard apply
+ ./guard status >/dev/null
+ mv "$tmp/restore" ranges.previous
+ result='已更新并验证'
+else
+ if ! fetch "https://api.github.com/repos/$repo/releases/latest" latest 524288; then
+   # GitHub's website also resolves the latest non-prerelease tag.
+   reply=$(curl -q -sSLI --proto '=https' --proto-redir '=https' --max-time 30 -o /dev/null -w '%{http_code} %{url_effective}' "https://github.com/$repo/releases/latest")
+   case "$reply" in
+     "404 "*) failure='暂无发布版本'; exit 1;;
+     "200 "*) url=${reply#* };;
+     *) exit 1;;
+   esac
+   prefix="https://github.com/$repo/releases/tag/"
+   [[ "$url" == "$prefix"* ]]
+   candidate=${url#"$prefix"}
+   [[ "$candidate" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+   printf '{"tag_name":"%s","prerelease":false,"draft":false}\n' "$candidate" > "$tmp/latest"
+ fi
+ tag=$(./Check latest "$tmp/latest" "$(cat version)")
+ if [[ -z "$tag" ]]; then result='已是最新'; exit; fi
+ base="https://github.com/$repo/releases/download/$tag"
+ fetch "$base/AK.zip.sig" sig 128
+ fetch "$base/AK.zip" package 16777216
+ failure='签名校验失败'
+ ./Check verify public.key "$tmp/sig" "$tmp/package"
+ failure='安装失败'
+ ditto -x -k "$tmp/package" "$tmp/unpacked"
+ cd "$tmp/unpacked/AK"
+ test "v$(plutil -extract CFBundleShortVersionString raw 'Anthropic Killer for Mac.app/Contents/Info.plist')" = "$tag"
+ pf_lock
+ /bin/bash setup automatic
+ cd "$d"
+ result="已安装 $tag"
+fi

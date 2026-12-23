@@ -1,0 +1,141 @@
+#!/bin/bash
+set -eu
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+a=io.github.claude-killswitch.macos
+d=/var/db/local.claude.menu
+k=$d/guard
+boot=$(sysctl -n kern.bootsessionuuid 2>/dev/null || true)
+flag=/var/run/local.claude.menu.${boot:-current}.until
+pf_lock(){
+ exec 8> /var/run/local.claude.pf-lock
+ /usr/bin/lockf -st 3 8 || { exec 8>&-; echo "正在更新，请稍后重试"; return 1; }
+}
+resume(){
+ launchctl kickstart system/$a || return 1
+ pfctl -a "$a" -f /etc/pf.anchors/$a || return 1
+ rm -f "$flag"
+}
+if [[ "${1:-}" != watch ]]; then trap 'touch "$d/refresh"' EXIT; fi
+# Move only our launchd definitions. Running jobs and live PF rules stay intact.
+jobs=("$a" local.claude.monitor local.claude.update)
+ld=/Library/LaunchDaemons
+manual="$d/manual"
+start_session(){
+ for id in "${jobs[@]}"; do
+   if ! launchctl print "system/$id" >/dev/null 2>&1; then
+     launchctl bootstrap system "$manual/$id.plist"
+   fi
+ done
+ for i in {1..15}; do
+   if "$k" status >/dev/null; then return 0; fi
+   sleep 1
+ done
+ echo "未能确认防护就绪"
+ return 1
+}
+set_startup(){
+ [[ "$2" =~ ^[0-9]+$ ]]
+ domain="gui/$2" label=local.claude.menu op=enable src="$manual" dst="$ld"
+ rule="load anchor \"$a\" from \"/etc/pf.anchors/$a\"" conf=/etc/pf.conf
+ pf_lock
+ if [[ "$1" == autooff ]]; then op=disable; src="$ld"; dst="$manual"; fi
+ if [[ -f "$dst/$a.plist" ]]; then
+   for id in "${jobs[@]}"; do test -f "$dst/$id.plist"; done
+   launchctl "$op" "$domain/$label"
+   return
+ fi
+ for id in "${jobs[@]}"; do
+   test -f "$src/$id.plist"
+   test ! -e "$dst/$id.plist"
+ done
+ test -f "$conf" && test ! -L "$conf" || return 1
+ before="$rule" after="# manual $rule"
+ if [[ "$op" == enable ]]; then before="# manual $rule"; after="$rule"; fi
+ temp=$(mktemp -d /private/etc/ak.XXXXXX)
+ trap 'rm -rf "$temp"' EXIT
+ cp -p "$conf" "$temp/original"
+ cp -p "$conf" "$temp/next"
+ awk -v old="$before" -v new="$after" '$0==new{exit 1} $0==old{$0=new; n++} {print} END{if(n!=1)exit 1}' "$temp/original" > "$temp/next"
+ pfctl -nf "$temp/next" >/dev/null
+ previous=enable
+ if launchctl print-disabled "$domain" | grep -Fq '"local.claude.menu" => disabled'; then previous=disable; fi
+ rollback_startup(){
+   rc=$?
+   trap - EXIT
+   set +e
+   if [[ "$rc" != 0 ]]; then
+     for id in "${jobs[@]}"; do
+       if [[ -f "$dst/$id.plist" ]]; then mv "$dst/$id.plist" "$src/"; fi
+     done
+     if [[ ! -f "$temp/next" ]]; then mv "$temp/original" "$conf"; fi
+     launchctl "$previous" "$domain/$label"
+   fi
+   rm -rf "$temp"
+   exit "$rc"
+ }
+ trap rollback_startup EXIT
+ trap 'exit 1' INT TERM HUP
+ mkdir -p "$dst"
+ launchctl "$op" "$domain/$label"
+ cmp -s "$conf" "$temp/original"
+ for id in "${jobs[@]}"; do mv "$src/$id.plist" "$dst/"; done
+ mv "$temp/next" "$conf"
+ grep -Fqx "$after" "$conf"
+ exit 0
+}
+case "${1:-}" in
+autoon|autooff) set_startup "$1" "$2"; exit;;
+manualstart) start_session; exit;;
+pause|pause30|pause60|stop)
+ pf_lock
+ case "$1" in pause) seconds=300;; pause30) seconds=1800;; pause60) seconds=3600;; stop) seconds=0;; esac
+ [[ -n "$boot" ]] || { echo 无法确认启动会话; exit 1; }
+ launchctl print system/local.claude.monitor | grep -q 'state = running'
+ "$k" status >/dev/null
+ deadline=0
+ if (( seconds )); then deadline=$(( $(date +%s)+seconds )); fi
+ echo "$deadline" > "$flag.tmp"; mv "$flag.tmp" "$flag"
+ pfctl -a "$a" -F rules || { resume; exit 1; }
+ exit;;
+resume) pf_lock; resume; exit;;
+restart) pf_lock; resume; launchctl kickstart -k system/$a; exit;;
+test)
+ pf_lock
+ test ! -f "$flag"
+ checked=0
+ for i in $(networksetup -listallhardwareports | awk '/^Device:/ && $2 ~ /^(en|bridge)[0-9]+$/ {print $2}'); do
+   if ifconfig "$i" | grep -q 'status: active'; then
+     checked=1
+     echo "$i"
+     "$k" verify "$i" 2>"$d/test.err" || { tail -6 "$d/test.err"; exit 1; }
+   fi
+ done
+ [[ "$checked" = 1 ]] || { echo 无活动接口; exit 1; }
+ exit;;
+watch) ;;
+*) exit 1;;
+esac
+while :; do
+ now=$(date +%s)
+ deadline=$(cat "$flag" 2>/dev/null || echo -1)
+ if (( deadline > 0 && now >= deadline )); then
+   if (pf_lock && resume); then deadline=-1; fi
+ fi
+ {
+   if (( deadline==0 )); then echo 已停止
+   elif (( deadline>now )); then echo "暂停至 $(date -r "$deadline" +%T)"
+   elif (( deadline>0 )); then echo 防护恢复异常
+   elif "$k" status >"$d/raw" 2>&1; then echo 防护正常
+   else echo 防护异常; fi
+   if (( deadline<0 )); then
+     grep -E '^(Anthropic IPv|pf 状态|自动守护|物理接口覆盖|官方入站|物理出口)' "$d/raw" || true
+     pfctl -a "$a" -vvsr 2>/dev/null | awk '/Packets:/{for(i=1;i<=NF;i++)if($i=="Packets:"){n+=$(i+1);ok=1}}END{if(ok)print "规则命中包数：" n+0}'
+   fi
+ } >"$d/new"
+ chmod 644 "$d/new"
+ mv "$d/new" "$d/status"
+ for tick in 1 2 3 4 5 6 7 8 9 10; do
+   sleep 1
+   [[ -e "$d/refresh" ]] && { rm -f "$d/refresh"; break; }
+ done
+done
