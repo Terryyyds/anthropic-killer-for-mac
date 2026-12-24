@@ -14,7 +14,7 @@ if [[ "$identity" != - ]]; then sign_flags+=(--timestamp); fi
 cp Info.plist "$app/Contents/"
 compile(){
  for arch in arm64 x86_64; do
-   swiftc -Osize -module-cache-path "$b/cache" -target "$arch-apple-macos12.0" "$1.swift" -o "$b/$1-$arch"
+   swiftc -Osize -module-cache-path "$b/cache" -target "$arch-apple-macos12.0" "$1.swift" "${@:3}" -o "$b/$1-$arch"
  done
  lipo -create "$b/$1-arm64" "$b/$1-x86_64" -output "$2"
  codesign "${sign_flags[@]}" "$2"
@@ -22,11 +22,12 @@ compile(){
 compile main "$app/Contents/MacOS/Killer"
 codesign "${sign_flags[@]}" "$app"
 codesign --verify --strict "$app"
-compile Check "$out/Check"
+compile Check "$out/Check" RangeFeeds.swift
 clang -Wall -Wextra -Werror -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 request.c -o "$out/Request"
 codesign "${sign_flags[@]}" "$out/Request"
 clang -Wall -Wextra -Werror -Os -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -framework Foundation -framework Security Control.m -o "$out/Control"
 codesign "${sign_flags[@]}" "$out/Control"
+cp rules/baseline.json "$out/"
 cp guard monitor update setup ranges public.key local*.plist Install.command Uninstall.command README.md LICENSE "$out/"
 chmod 755 "$out"/{guard,monitor,update,setup,*.command}
 cd "$b"

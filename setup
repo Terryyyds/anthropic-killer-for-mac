@@ -38,7 +38,7 @@ job_dir(){
 }
 jobs=("$a" local.claude.monitor local.claude.control)
 if [[ ${1:-} != automatic ]]; then jobs+=(local.claude.update); fi
-files=(guard monitor update Check Request Control menu.requirement ranges public.key version)
+files=(guard monitor update Check Request Control menu.requirement baseline.json ranges public.key version)
 cp -p /etc/pf.conf "$b/pf.conf"
 if [[ -e "$anchor" ]]; then cp -p "$anchor" "$b/anchor"; fi
 for f in "${files[@]}"; do
@@ -122,6 +122,7 @@ for f in guard monitor Check Request Control update public.key; do
  install -o root -g wheel -m 755 "$f" "$b/next"
  mv -f "$b/next" "$d/$f"
 done
+install -o root -g wheel -m 644 baseline.json "$d/"
 if [[ ! -f "$d/ranges" ]]; then install -m 644 ranges "$d/ranges"; fi
 "$d/guard" install
 install -o root -g wheel -m 644 local.claude.monitor.plist "$ld/"

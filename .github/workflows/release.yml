@@ -27,6 +27,7 @@ jobs:
           printf '302a300506032b6570032100' | xxd -r -p > "$RUNNER_TEMP/public.der"
           base64 -d public.key >> "$RUNNER_TEMP/public.der"
           openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/public.der" -keyform DER -rawin -in dist/AK.zip -sigfile dist/AK.zip.sig
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/public.der" -keyform DER -rawin -in rules/supplementary.json -sigfile rules/supplementary.json.sig
           echo "SOURCE_SHA=$source" >> "$GITHUB_ENV"
       - name: Publish a newer version or verify an existing release
         env:

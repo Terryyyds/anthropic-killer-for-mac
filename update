@@ -9,7 +9,12 @@ repo=Terryyyds/anthropic-killer-for-mac
 if [[ "$1" == scheduled ]]; then
  for key in networks software; do
    last=$(stat -f %m "$key.ok" 2>/dev/null || echo 0)
-   if (( $(date +%s)-last >= 604800 )); then "$d/update" "$key" || :; fi
+   interval=604800
+   if [[ "$key" == networks ]]; then
+     interval=86400
+     if [[ ! -s feeds.json ]]; then last=0; fi
+   fi
+   if (( $(date +%s)-last >= interval )); then "$d/update" "$key" || :; fi
  done
  exit
 fi
@@ -31,7 +36,13 @@ finish(){
     mv -f "$tmp/restore" ranges
     ./guard apply || failure='回退失败'
  fi
- if ((rc)); then result="$failure"; else touch "$d/$key.ok"; fi
+ if ((rc)); then
+   result="$failure"
+   # Even a manual failure makes the next six-hour tick eligible.
+   if [[ "$key" == networks ]]; then rm -f "$d/networks.ok"; fi
+ else
+   touch "$d/$key.ok"
+ fi
  printf '%s · %s · %s\n' "$title" "$(date '+%m-%d %H:%M')" "$result" > "$tmp/line"
  mv -f "$tmp/line" "$d/$key.result"
  echo "$rc" > "$tmp/code"
@@ -46,21 +57,35 @@ fetch(){
  test "$(stat -f %z "$tmp/$2")" -le "$3"
 }
 if [[ "$key" == networks ]]; then
- fetch https://platform.claude.com/docs/en/api/ip-addresses.md ip 524288
- fetch https://ip-ranges.us5.datadoghq.com/ dd 2097152
- ./Check ranges "$tmp/ip" "$tmp/dd" > "$tmp/ranges"
- if cmp -s ranges "$tmp/ranges"; then result='已是最新'; exit; fi
- pf_lock
- failure='恢复防护后重试'
- test ! -f "/var/run/local.claude.menu.$(sysctl -n kern.bootsessionuuid).until"
- failure='应用失败'
- ./guard status >/dev/null
- cp ranges "$tmp/restore"
- mv "$tmp/ranges" ranges
- ./guard apply
- ./guard status >/dev/null
- mv "$tmp/restore" ranges.previous
- result='已更新并验证'
+ # A failed or truncated transfer must never become a candidate.
+ download(){
+   fetch "$1" "$2.part" "$3" && mv "$tmp/$2.part" "$tmp/$2"
+ }
+ base="https://raw.githubusercontent.com/$repo/main/rules"
+ download https://platform.claude.com/docs/en/api/ip-addresses.md ip 524288 & core=$!
+ download https://ip-ranges.us5.datadoghq.com/ dd 2097152 & logs=$!
+ download "$base/supplementary.json" supplementary.json 65536 & extra=$!
+ download "$base/supplementary.json.sig" supplementary.json.sig 128 & sig=$!
+ for pid in "$core" "$logs" "$extra" "$sig"; do wait "$pid" || :; done
+ issue=$(./Check plan "$tmp")
+ result='已是最新'
+ if ! cmp -s ranges "$tmp/ranges"; then
+   pf_lock
+   failure='恢复防护后重试'
+   test ! -f "/var/run/local.claude.menu.$(sysctl -n kern.bootsessionuuid).until"
+   failure='应用失败'
+   ./guard status >/dev/null
+   cp ranges "$tmp/restore"
+   mv "$tmp/ranges" ranges
+   ./guard apply
+   ./guard status >/dev/null
+   result='已更新并验证'
+ fi
+ # Commit the snapshot only after PF readback. Partial success stays due for retry.
+ if [[ -f "$tmp/restore" ]]; then cp "$tmp/restore" ranges.previous; fi
+ mv "$tmp/feeds.json" feeds.json
+ rm -f "$tmp/restore"
+ if [[ -n "$issue" ]]; then failure="$issue"; exit 1; fi
 else
  if ! fetch "https://api.github.com/repos/$repo/releases/latest" latest 524288; then
    # GitHub's website also resolves the latest non-prerelease tag.

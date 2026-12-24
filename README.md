@@ -2,7 +2,7 @@
 
 在 Mac 上为 Claude 和 Claude Code 加一道直连保护。代理断开、分流出错或应用绕过系统代理时，阻止发往已知 Anthropic 和相关遥测网段的直连。
 
-**[下载最新版](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/latest)** · [v0.1.3 更新说明](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/tag/v0.1.3) · macOS 12+ · Apple Silicon / Intel · MIT
+**[下载最新版](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/latest)** · [v0.2.0 更新说明](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/tag/v0.2.0) · macOS 12+ · Apple Silicon / Intel · MIT
 
 ## App 特色
 
@@ -15,7 +15,8 @@
 | **在物理出口拦截** | 兼容 TUN 和本地系统代理。即使终端工具忽略系统代理，或代理客户端自己发起直连，同一套规则仍然适用。 |
 | **只拦指定目标** | 同时覆盖 IPv4 和 IPv6。代理掉线时，未命中防护网段的其他网站仍可按原有网络设置访问。 |
 | **看得见，也能验证** | 菜单栏列出受保护的以太网、Wi-Fi 等出口和拦截包数。可用独立测试地址验证拦截，不需要登录 Claude。 |
-| **适合长期运行** | 开启自启后，开机优先加载防护。运行期间定期检查并修复规则。软件和防护网段分别按周更新，安装新版后自动切换菜单进程。 |
+| **适合长期运行** | 开启自启后，开机优先加载防护。运行期间定期检查并修复规则。软件每周检查，防护网段每天检查。安装新版后自动切换菜单进程。 |
+| **网段分开更新** | 三个来源各自校验。遥测服务暂时不可用时，核心网段仍能更新。新增地址不依赖本机 DNS，避免把代理的 Fake-IP 写进规则。 |
 | **日常操作免密码** | 安装时授权一次。暂停、恢复、退出和检查更新都不需要重复输入管理员密码。 |
 
 > 防护依据是**出口网卡和目标 IP**。它不会替你配置代理、把直连改送代理，也无法判断远端代理节点最终从哪里出网。
@@ -55,10 +56,22 @@
 
 ### 自动更新
 
-**App** 和 **IP ranges** 分别提供 **Check** 按钮。后台每 6 小时判断是否到期，每项成功检查后间隔 7 天，失败后下次重试。10 秒内重复点击可能复用上次结果。
+**App** 和 **IP ranges** 分别提供 **Check** 按钮。后台每 6 小时判断是否到期，软件检查间隔为 7 天，网段检查间隔为 24 小时。到期后在下次调度时联网，网段更新失败时在下次调度重试。10 秒内重复点击可能复用上次结果。
 
 - **App** 从 GitHub 最新正式版获取更新，校验 Ed25519 签名和包内版本后安装。**从 v0.1.3 起**，升级时会先等待新版菜单启动，再结束旧进程。若自动切换失败，重新打开应用即可。
-- **IP ranges** 从 [Anthropic 官方入站网段](https://platform.claude.com/docs/en/api/ip-addresses) 和 [Datadog US5](https://ip-ranges.us5.datadoghq.com/) 的 `logs` 列表获取 IPv4、IPv6 前缀。两份数据均通过格式检查后才应用，PF 回读失败时尝试恢复原表。
+- **IP ranges** 合并以下三个来源。每个来源独立校验，失败时保留该来源上次通过校验的地址。合并结果变化时才重新加载本工具的 PF 规则，回读失败则尝试恢复旧表。暂停期间不会应用变更。
+
+| 来源 | 范围 |
+| --- | --- |
+| [Anthropic](https://platform.claude.com/docs/en/api/ip-addresses#inbound-ip-addresses) | 只读取官方 Inbound 部分的 IPv4、IPv6 网段，排除 Anthropic 主动访问其他系统的 Outbound 列表。 |
+| [Datadog US5](https://ip-ranges.us5.datadoghq.com/) | 只读取 `logs` 的两组地址，不扩大至整个 Datadog 或云服务商。 |
+| [Supplementary](rules/supplementary.json) | 经维护者核实并用 Ed25519 签名的单个公网地址。v0.2.0 发布时为空。过期条目在下一次可应用的网段检查中移除。 |
+
+**怎么看更新是否正常？** 打开 **… → Diagnostics** 查看各来源的条目数和状态、合并后的 IPv4 / IPv6 数量、上次检查及实际变更时间。主界面仍只显示一行网段状态。
+
+- **Partial** 表示部分来源暂时无法更新。**Outdated** 表示有来源缺少成功记录，或距离上次成功检查超过 48 小时。网络恢复后可点 **Check** 重试。
+- **Review needed** 表示发现异常变化或补充条目到期。官方来源按协议族分别比较，覆盖规模超过上次的两倍、降至不足一半、移除至少一半已有前缀或超出数量与规模上限时，会保留该来源旧表，等待复核。
+- **Protected** 表示现有规则通过检查；网段新鲜度单独显示。工具不主动解析域名扩展拦截列表，也不会修改代理或 Claude 的配置。
 
 ## 防护边界
 
@@ -77,7 +90,11 @@
 <details>
 <summary>从源码构建与发布</summary>
 
-使用 Xcode 命令行工具执行 `./build`，生成 build-dir/AK.zip。构建 DMG 另需 Python 3 和 ds_store 1.3.1，安装后执行 `./package`。可通过 APP_IDENTITY 与 INSTALLER_IDENTITY 指定本机签名身份，公证需要另外完成。维护者以 swift sign.swift build-dir/AK.zip 生成 AK.zip.sig，与 DMG 和 SHA256SUMS 一起发布。密钥由 swift sign.swift init 在本机生成，须先设置 umask 077，私钥不要上传。分叉项目应替换 public.key 和 update 中的仓库地址。发布前运行 python3 test_startup.py、python3 test_autostart.py、python3 tests.py、python3 test_acceptance.py、python3 test_control.py 和 python3 test_update_display.py。
+使用 Xcode 命令行工具执行 `./build`，生成 build-dir/AK.zip。构建 DMG 另需 Python 3 和 ds_store 1.3.1，安装后执行 `./package`。可通过 APP_IDENTITY 与 INSTALLER_IDENTITY 指定本机签名身份，公证需要另外完成。维护者以 swift sign.swift build-dir/AK.zip 生成 AK.zip.sig，与 DMG 和 SHA256SUMS 一起发布。密钥由 swift sign.swift init 在本机生成，须先设置 umask 077，私钥不要上传。分叉项目应替换 public.key 和 update 中的仓库地址。发布前运行 python3 test_startup.py、python3 test_autostart.py、python3 tests.py、python3 test_acceptance.py、python3 test_control.py、python3 test_update_display.py 和 python3 test_feeds.py。
+
+### 补充网段维护
+
+只收录有公开依据的专用地址，避免共享 CDN、整段云服务和临时 DNS 结果。编辑 `rules/supplementary.json`，保持 `schema` 为 1，每次变更递增 `revision`。每条记录填写 `cidr`（规范化的 IPv4 /32 或 IPv6 /128）、`source`（HTTPS 证据链接）、`purpose` 和 `reviewBy`（UTC 日期 YYYY-MM-DD，含当日），最多 64 条。运行 `swift sign.swift rules/supplementary.json`，将 JSON 与同名 .sig 同一次提交至 main。客户端拒绝签名错误、版本倒退及同版本不同内容。无需重新发行应用。基准快照 `rules/baseline.json` 与内置 `ranges` 在构建前应一起核对。
 
 ## 发布维护
 

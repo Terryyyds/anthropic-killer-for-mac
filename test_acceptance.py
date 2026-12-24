@@ -73,22 +73,28 @@ esac
     run(['./monitor','resume'])
     print('Pause, expiry, stop, quit, failed readback, reopen, crash and uplinks passed')
     shutil.copy(check,d)
+    for name in ["baseline.json","supplementary.json","supplementary.json.sig"]:
+        shutil.copy(src/"rules"/name,d)
+    shutil.copy(src/"public.key",d)
     update=(src/'update').read_text().replace('/var/db/local.claude.menu',tmp).replace('/var/run/',tmp+'/').replace('[[ $EUID == 0 ]]',':')
     update=update.replace('if [[ "$1" == scheduled ]]', '''curl(){
   case "$*" in
     *api.github.com*) cp latest "$tmp/latest";;
     *AK.zip.sig*) cp AK.zip.sig "$tmp/sig";;
     *AK.zip*) cp AK.zip "$tmp/package";;
-    *ip-addresses*) cp ip "$tmp/ip";;
-    *datadoghq*) cp dd "$tmp/dd";;
+    *ip-addresses*) cp ip "$tmp/ip.part";;
+    *supplementary.json.sig*) cp supplementary.json.sig "$tmp/supplementary.json.sig.part";;
+    *supplementary.json*) cp supplementary.json "$tmp/supplementary.json.part";;
+    *datadoghq*) cp dd "$tmp/dd.part";;
     *) return 1;;
   esac
 }
 if [[ "$1" == scheduled ]]''')
     script(d/'update',update)
-    doc='## Inbound IP addresses\n### IPv4\n\n```text\n160.79.104.0/23\n```\n### IPv6\n\n```text\n2607:6bc0::/48\n```\n## Other\n'
+    doc='## Inbound IP addresses\n### IPv4\n\n```text\n160.79.104.0/23\n153.61.224.0/22\n160.79.106.1/32\n```\n### IPv6\n\n```text\n2607:6bc0::/48\n```\n## Other\n'
     (d/'ip').write_text(doc)
-    (d/'dd').write_text(json.dumps({'logs':{'prefixes_ipv4':['34.149.66.128/26'],'prefixes_ipv6':['2600:1901:0:658::/128']}}))
+    logs=json.loads((d/'baseline.json').read_text())['logs']
+    (d/'dd').write_text(json.dumps({'logs':{'prefixes_ipv4':[x for x in logs if ':' not in x],'prefixes_ipv6':[x for x in logs if ':' in x]}}))
     original=(d/'ranges').read_bytes()
     (d/'fail').touch()
     run(['./update','networks'],False)
@@ -101,7 +107,17 @@ if [[ "$1" == scheduled ]]''')
     run(['./update','networks'],False)
     assert (d/'ranges').read_bytes()==known
     (d/'ip').write_text(doc)
-    print('Feed changes, rollback and malformed input passed')
+    assert not (d/'networks.ok').exists()
+    # An offline telemetry source must not block a verified core change.
+    (d/'dd').rename(d/'offline')
+    (d/'ip').write_text(doc.replace('160.79.106.1/32','160.79.106.2/32'))
+    run(['./update','networks'],False)
+    assert 'Partial' in (d/'networks.result').read_text()
+    assert '160.79.106.2/32' in (d/'ranges').read_text()
+    assert '34.149.66.128/26' in (d/'ranges').read_text()
+    (d/'offline').rename(d/'dd')
+    run(['./update','networks'])
+    print('Feed changes, rollback, offline sources and malformed input passed')
     (d/'version').write_text('0.1.0')
     def release(tag):
         (d/'latest').write_text(json.dumps({'draft':False,'prerelease':False,'tag_name':tag}))
@@ -111,6 +127,12 @@ if [[ "$1" == scheduled ]]''')
     previous=(d/'software.result').stat().st_mtime_ns
     run(['./update','scheduled'])
     assert previous==(d/'software.result').stat().st_mtime_ns
+    yesterday=time.time()-86500
+    os.utime(d/'networks.ok',(yesterday,yesterday))
+    os.utime(d/'software.ok',(yesterday,yesterday))
+    run(['./update','scheduled'])
+    assert (d/'networks.ok').stat().st_mtime>yesterday
+    assert (d/'software.result').stat().st_mtime_ns==previous
     os.utime(d/'software.ok',(1,1))
     run(['./update','scheduled'])
     assert (d/'software.ok').stat().st_mtime>1

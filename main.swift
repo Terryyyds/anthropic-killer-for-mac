@@ -27,6 +27,28 @@ func readStatus()->[String]{
  let index=display.firstIndex { $0.hasPrefix("App · ") }
  let line=appUpdateLine(index.map { display[$0] } ?? "",running:runningVersion,installed:installed,recorded:recorded)
  if let i=index {display[i]=line} else {display.insert(line,at:display.count-1)}
+ if let bytes=FileManager.default.contents(atPath:root+"feeds.json"),
+    let feeds=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+    let report=feeds["report"] as? [String] {
+    let stale=(feeds["checked"] as? Int).map { Date().timeIntervalSince1970-Double($0)>172800 } ?? true
+    display.append(contentsOf:report.map { stale ? $0.replacingOccurrences(of:"· Current",with:"· Outdated") : $0 })
+    let formatter=DateFormatter()
+    formatter.dateFormat="yyyy-MM-dd HH:mm"
+    for (key,name) in [("checked","Last checked"),("changed","Last changed")] {
+        if let seconds=feeds[key] as? Int {
+            let date=Date(timeIntervalSince1970:Double(seconds))
+            display.append(name+": "+formatter.string(from:date))
+            if key=="checked" && stale {
+                display.append("Sources: Outdated")
+                if let index=display.firstIndex(where:{$0.hasPrefix("IP ranges · ")}) {
+                    display[index]="IP ranges · Outdated"
+                }
+            }
+        }
+    }
+ } else if let i=display.firstIndex(where:{$0.hasPrefix("IP ranges · ") && $0.hasSuffix("Up to date")}) {
+    display[i]="IP ranges · Not checked"
+ }
  return display
 }
 // Older services and cached update results use the original status protocol.
@@ -336,7 +358,7 @@ struct Panel: View {
             protection
             Divider()
             VStack(spacing: 9) {
-                Text("Weekly auto-updates").font(.caption).foregroundStyle(.secondary)
+                Text("App weekly · IP ranges daily").font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 updateRow("software", "App")
                 updateRow("networks", "IP ranges")
@@ -373,9 +395,13 @@ struct Panel: View {
                 Text("Diagnostics").font(.headline)
             }
             Divider()
-            ForEach(model.rows, id: \.self) { line in
-                Text(line).font(.callout).textSelection(.enabled)
-            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(model.rows, id: \.self) { line in
+                        Text(line).font(.callout).textSelection(.enabled)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(height: 350)
             if !model.testResult.isEmpty { Text(model.testResult) }
             Divider()
             HStack {

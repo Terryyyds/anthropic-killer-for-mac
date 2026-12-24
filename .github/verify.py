@@ -24,7 +24,8 @@ def verify(folder):
     with zipfile.ZipFile(folder / 'AK.zip') as archive:
         require(plistlib.loads(archive.read('AK/Anthropic Killer for Mac.app/Contents/Info.plist')) == info,
                 'App metadata mismatch')
-        for name in ['guard', 'monitor', 'setup', 'update', 'public.key']:
+        require(archive.read('AK/baseline.json') == Path('rules/baseline.json').read_bytes(), 'Range baseline mismatch')
+        for name in ['ranges', 'guard', 'monitor', 'setup', 'update', 'public.key']:
             require(archive.read('AK/' + name) == Path(name).read_bytes(), name + ' mismatch')
     return files + ['SHA256SUMS']
 
