@@ -7,7 +7,7 @@ export PATH
 umask 077
 
 PRODUCT_NAME="Anthropic Killer for Mac"
-PRODUCT_VERSION="0.2.0"
+PRODUCT_VERSION="0.2.1"
 ANCHOR_NAME="io.github.claude-killswitch.macos"
 ANCHOR_FILE="/etc/pf.anchors/${ANCHOR_NAME}"
 PF_CONF="/etc/pf.conf"

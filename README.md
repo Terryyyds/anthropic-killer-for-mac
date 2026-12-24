@@ -2,7 +2,7 @@
 
 在 Mac 上为 Claude 和 Claude Code 加一道直连保护。代理断开、分流出错或应用绕过系统代理时，阻止发往已知 Anthropic 和相关遥测网段的直连。
 
-**[下载最新版](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/latest)** · [v0.2.0 更新说明](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/tag/v0.2.0) · macOS 12+ · Apple Silicon / Intel · MIT
+**[下载最新版](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/latest)** · [v0.2.1 更新说明](https://github.com/Terryyyds/anthropic-killer-for-mac/releases/tag/v0.2.1) · macOS 12+ · Apple Silicon / Intel · MIT
 
 ## App 特色
 
@@ -40,6 +40,7 @@
 | --- | --- |
 | **Protected** | PF 已启用，守护服务正在运行，已检查物理接口的阻断规则和地址表。 |
 | **IPv4 / IPv6** | 各选一个 Anthropic 目标地址查询系统路由。`Tunnel` 表示指向隧道，`Physical` 表示指向物理接口，`Unavailable` 表示未查到路由。 |
+| **IP ranges** 旁的数字 | 当前管控列表中 IPv4 和 IPv6 合并去重后的条目总数。一个网段或一个独立 IP 各计一条。暂停时仍显示已配置的数量。 |
 | **Blocked** | 当前规则命中的数据包数。一次连接可能产生多个包，规则重载后计数可能重置。 |
 | **Ethernet · en0 / Wi-Fi · en1** | 有默认路由的受保护网卡。`Default` 标记系统未限定接口的默认路由。使用隧道时可能列出多个候选出口。 |
 

@@ -2,8 +2,11 @@
 from pathlib import Path
 import subprocess
 source = Path('main.swift').read_text()
-formatter = source[source.index('func appUpdateLine'):source.index('func readStatus')]
+formatter = source[source.index('func appUpdateLine'):source.index('func installedCount')]
 subprocess.run(['swift', '-module-cache-path', 'build-dir/cache', '-'], check=True, text=True, input='import Foundation\n'+formatter+'''
+precondition(rangeCount(nil)=="—" && rangeCount("  ")=="—")
+precondition(rangeCount("160.79.104.0/23, 160.79.104.0/23\\n2607:6bc0::/48")=="2")
+precondition(rangeCount("34.149.66.128/26, 1.1.1.1/32\\n2607:6bc0::/48, 2600:1901:0:658::/128")=="4")
 let latest="App · 12-23 22:07 · Up to date"
 let installed="App · 12-23 22:06 · Installed v0.1.2"
 for line in [latest, installed, ""] {

@@ -13,6 +13,16 @@ func appUpdateLine(_ line:String, running:String, installed:String?, recorded:St
  if installed != running {return prefix+"Reopen for v"+installed}
  return current
 }
+// The installed list already includes the baseline, cached sources and any
+// unexpired supplements. Count distinct entries, never expand a prefix.
+func rangeCount(_ list:String?)->String {
+    guard let list=list else {return "—"}
+    let items=Set(list.split { $0=="," || $0.isWhitespace })
+    return items.isEmpty ? "—" : String(items.count)
+}
+func installedCount()->String {
+    rangeCount(try? String(contentsOfFile:root+"ranges",encoding:.utf8))
+}
 func readStatus()->[String]{
  let time=(try? FileManager.default.attributesOfItem(atPath:file)[.modificationDate]) as? Date
  guard let t=time, t.timeIntervalSinceNow > -35,let raw=try? String(contentsOfFile:file,encoding:.utf8) else{return ["Connecting…"]}
@@ -104,6 +114,7 @@ class Controller:NSObject,NSApplicationDelegate,ObservableObject {
  let bar=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
  let pop=NSPopover()
  @Published var rows=readStatus()
+ @Published var rangeTotal=installedCount()
  @Published var operation=""
  @Published var checking=""
  @Published var feedback=""
@@ -180,6 +191,8 @@ class Controller:NSObject,NSApplicationDelegate,ObservableObject {
  }
  func refresh(){
  let next=readStatus()
+ let count=installedCount()
+ if count != rangeTotal {rangeTotal=count}
  if next != rows {rows=next}
  if bar.button?.toolTip=="Anthropic Killer · "+title {return}
  let img=NSImage(systemSymbolName:symbol,accessibilityDescription:title)
@@ -277,7 +290,12 @@ struct Panel: View {
         let status = raw.isEmpty ? "Not checked" : raw
         return HStack(spacing: 8) {
             Text(name)
-            if key == "software" { Text("v" + version).font(.caption).foregroundStyle(.secondary) }
+            if key == "software" {
+                Text("v" + version).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(model.rangeTotal).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .help("Unique IPv4 and IPv6 entries, including individual IPs")
+            }
             Spacer()
             Text(model.checking == key ? "Checking…" : status)
                 .font(.callout).foregroundStyle(.secondary).help(line)
